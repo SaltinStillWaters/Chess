@@ -50,3 +50,10 @@ javac -d bin src/**/*.java
 
 # Run
 java -cp bin Main
+
+---
+
+# Web version
+`web/` is a browser port of this game (plain HTML/JS, same board and piece art).
+It keeps the original's rules: piece movement, captures, castling, en passant, auto-queen
+promotion, and alternating turns with board flip. Open `web/index.html` through any static server.

@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess (Java Swing → Web)</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #1b1d22; color: #e8e6e3;
+    font: 14px system-ui, sans-serif; }
+  main { min-height: 100%; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 12px; padding: 12px; box-sizing: border-box; }
+  #board { width: min(92vw, 80vh, 640px); aspect-ratio: 1; display: grid;
+    grid-template: repeat(8, 1fr) / repeat(8, 1fr); background-size: 100% 100%;
+    border-radius: 4px; box-shadow: 0 10px 40px #0008; user-select: none; touch-action: manipulation; }
+  .sq { position: relative; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .sq img { width: 82%; height: 82%; pointer-events: none; }
+  .sq.sel { box-shadow: inset 0 0 0 4px #f5c542; background: #f5c54233; }
+  .sq.last { background: #ffffff1f; }
+  .sq.hint::after { content: ""; position: absolute; width: 26%; height: 26%; border-radius: 50%; background: #0006; }
+  .sq.hint.cap::after { width: 86%; height: 86%; background: none; border: 5px solid #0006; box-sizing: border-box; }
+  .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: center; }
+  button { background: #2c3038; color: inherit; border: 1px solid #444a55; border-radius: 6px;
+    padding: 6px 12px; font: inherit; cursor: pointer; }
+  button:hover { background: #363b45; }
+  label { display: flex; gap: 6px; align-items: center; opacity: .85; }
+  #status { font-weight: 600; min-width: 12ch; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <div class="bar"><span id="status"></span></div>
+  <div id="board" aria-label="Chess board"></div>
+  <div class="bar">
+    <button id="reset">New game</button>
+    <button id="flip">Flip board (R)</button>
+    <label><input type="checkbox" id="auto" checked> Auto-flip each turn</label>
+  </div>
+</main>
+<script>
+// Web port of the Java Swing Chess app (MVC, sophomore year).
+// Same rules as the original: piece movement, captures, castling, en passant,
+// auto-queen promotion, alternating turns with board flip. Like the original,
+// it does not detect check; capturing the king ends the game.
+const NAMES = { K: "King", Q: "Queen", R: "Rook", B: "Bishop", N: "Knight", P: "Pawn" };
+let board, turn, sel, moved, epTarget, last, over, whitePOV;
+
+function reset() {
+  const back = "RNBQKBNR";
+  board = Array.from({ length: 8 }, () => Array(8).fill(null)); // board[row][col], row 0 = rank 8
+  for (let c = 0; c < 8; c++) {
+    board[0][c] = { t: back[c], w: false }; board[1][c] = { t: "P", w: false };
+    board[6][c] = { t: "P", w: true };     board[7][c] = { t: back[c], w: true };
+  }
+  turn = true; sel = null; moved = new Set(); epTarget = null; last = []; over = null; whitePOV = true;
+  render();
+}
+
+const inside = (r, c) => r >= 0 && r < 8 && c >= 0 && c < 8;
+
+function movesFrom(r, c) {
+  const p = board[r][c]; if (!p) return [];
+  const out = [], add = (rr, cc, extra = {}) => out.push({ r: rr, c: cc, ...extra });
+  const slide = dirs => {
+    for (const [dr, dc] of dirs) {
+      let rr = r + dr, cc = c + dc;
+      while (inside(rr, cc)) {
+        const q = board[rr][cc];
+        if (!q) add(rr, cc); else { if (q.w !== p.w) add(rr, cc); break; }
+        rr += dr; cc += dc;
+      }
+    }
+  };
+  const step = cells => cells.forEach(([dr, dc]) => {
+    const rr = r + dr, cc = c + dc;
+    if (inside(rr, cc) && (!board[rr][cc] || board[rr][cc].w !== p.w)) add(rr, cc);
+  });
+  const ORTH = [[1,0],[-1,0],[0,1],[0,-1]], DIAG = [[1,1],[1,-1],[-1,1],[-1,-1]];
+  switch (p.t) {
+    case "R": slide(ORTH); break;
+    case "B": slide(DIAG); break;
+    case "Q": slide([...ORTH, ...DIAG]); break;
+    case "N": step([[1,2],[2,1],[-1,2],[-2,1],[1,-2],[2,-1],[-1,-2],[-2,-1]]); break;
+    case "K": {
+      step([...ORTH, ...DIAG]);
+      // Castling: king and rook unmoved, squares between empty (as in the original)
+      if (!moved.has(`${r},${c}`)) for (const [rc, dir] of [[7, 1], [0, -1]]) {
+        const rook = board[r][rc];
+        if (rook && rook.t === "R" && rook.w === p.w && !moved.has(`${r},${rc}`)) {
+          let clear = true;
+          for (let cc = c + dir; cc !== rc; cc += dir) if (board[r][cc]) clear = false;
+          if (clear) add(r, c + 2 * dir, { castle: rc });
+        }
+      }
+      break;
+    }
+    case "P": {
+      const d = p.w ? -1 : 1, start = p.w ? 6 : 1;
+      if (inside(r + d, c) && !board[r + d][c]) {
+        add(r + d, c);
+        if (r === start && !board[r + 2 * d][c]) add(r + 2 * d, c, { double: true });
+      }
+      for (const dc of [-1, 1]) {
+        const rr = r + d, cc = c + dc; if (!inside(rr, cc)) continue;
+        if (board[rr][cc] && board[rr][cc].w !== p.w) add(rr, cc);
+        else if (epTarget && epTarget.r === rr && epTarget.c === cc) add(rr, cc, { ep: true });
+      }
+    }
+  }
+  return out;
+}
+
+function play(from, m) {
+  const p = board[from.r][from.c], captured = board[m.r][m.c];
+  board[m.r][m.c] = p; board[from.r][from.c] = null;
+  if (m.ep) board[from.r][m.c] = null;
+  if (m.castle !== undefined) {
+    const dir = m.c > from.c ? 1 : -1;
+    board[from.r][m.c - dir] = board[from.r][m.castle]; board[from.r][m.castle] = null;
+    moved.add(`${from.r},${m.castle}`);
+  }
+  if (p.t === "P" && (m.r === 0 || m.r === 7)) p.t = "Q"; // auto-promote to queen
+  moved.add(`${from.r},${from.c}`); moved.add(`${m.r},${m.c}`);
+  epTarget = m.double ? { r: (from.r + m.r) / 2, c: m.c } : null;
+  last = [[from.r, from.c], [m.r, m.c]];
+  if (captured && captured.t === "K") over = p.w ? "White wins!" : "Black wins!";
+  turn = !turn;
+  if (document.getElementById("auto").checked) whitePOV = turn;
+}
+
+function click(r, c) {
+  if (over) return;
+  const p = board[r][c];
+  if (sel) {
+    const m = movesFrom(sel.r, sel.c).find(m => m.r === r && m.c === c);
+    if (m) { play(sel, m); sel = null; render(); return; }
+  }
+  sel = p && p.w === turn && !(sel && sel.r === r && sel.c === c) ? { r, c } : null;
+  render();
+}
+
+function render() {
+  const el = document.getElementById("board");
+  el.style.backgroundImage = `url(assets/ChessBoard_${whitePOV ? "White" : "Black"}POV.png)`;
+  el.innerHTML = "";
+  const hints = sel ? movesFrom(sel.r, sel.c) : [];
+  for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) {
+    const r = whitePOV ? i : 7 - i, c = whitePOV ? j : 7 - j, p = board[r][c];
+    const sq = document.createElement("div");
+    sq.className = "sq";
+    if (sel && sel.r === r && sel.c === c) sq.classList.add("sel");
+    if (last.some(([a, b]) => a === r && b === c)) sq.classList.add("last");
+    const h = hints.find(m => m.r === r && m.c === c);
+    if (h) { sq.classList.add("hint"); if (p || h.ep) sq.classList.add("cap"); }
+    if (p) {
+      const img = document.createElement("img");
+      img.src = `assets/Pieces/${p.w ? "White" : "Black"}/${NAMES[p.t]}.png`;
+      img.alt = `${p.w ? "White" : "Black"} ${NAMES[p.t]}`;
+      sq.appendChild(img);
+    }
+    sq.onclick = () => click(r, c);
+    el.appendChild(sq);
+  }
+  document.getElementById("status").textContent = over || `${turn ? "White" : "Black"} to move`;
+}
+
+document.getElementById("reset").onclick = reset;
+const flip = () => { whitePOV = !whitePOV; render(); };
+document.getElementById("flip").onclick = flip;
+addEventListener("keydown", e => { if (e.key === "r" || e.key === "R") flip(); });
+reset();
+</script>
+</body>
+</html>
