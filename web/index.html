@@ -168,6 +168,8 @@ document.getElementById("reset").onclick = reset;
 const flip = () => { whitePOV = !whitePOV; render(); };
 document.getElementById("flip").onclick = flip;
 addEventListener("keydown", e => { if (e.key === "r" || e.key === "R") flip(); });
+// Preload both board images so the first flip never shows a blank board
+["White", "Black"].forEach(s => { new Image().src = `assets/ChessBoard_${s}POV.png`; });
 reset();
 </script>
 </body>
